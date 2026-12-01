@@ -9,8 +9,8 @@ android {
         applicationId = "com.faceswap.camera"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 }
 dependencies {
@@ -23,4 +23,5 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
     implementation("com.google.mlkit:face-detection:16.1.7")
+    // ML Kit contour and expression tracking are enabled in the face detector.
 }
