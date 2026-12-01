@@ -4,8 +4,11 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.RectF
 import android.os.Bundle
 import android.view.Gravity
@@ -23,9 +26,12 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
+import com.google.mlkit.vision.face.FaceLandmark
 import java.util.concurrent.Executors
+import kotlin.math.max
 
 class MainActivity : AppCompatActivity() {
     private lateinit var preview: PreviewView
@@ -34,6 +40,7 @@ class MainActivity : AppCompatActivity() {
     private val detector by lazy {
         FaceDetection.getClient(FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+            .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
             .enableTracking().build())
@@ -62,7 +69,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(0xAA10131B.toInt())
         }
         val title = TextView(this).apply {
-            text = "FACE SWAP CAMERA  •  BÊTA"
+            text = "FACE SWAP CAMERA  •  BÊTA 0.2"
             textSize = 18f
             setTextColor(0xFFFFFFFF.toInt())
             gravity = Gravity.CENTER
@@ -72,14 +79,13 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { pickPhoto.launch("image/*") }
         }
         val note = TextView(this).apply {
-            text = "Suivi facial en direct activé. Le remplacement réaliste du visage et l'enregistrement MP4 seront ajoutés après validation du moteur."
+            text = "Suivi du contour facial et détection des expressions activés. Le fondu réduit les bords visibles; l'intégration photoréaliste 3D et l'enregistrement vidéo restent à intégrer."
             textSize = 12f
             setTextColor(0xFFFFFFFF.toInt())
             gravity = Gravity.CENTER
         }
         controls.addView(title); controls.addView(choose); controls.addView(note)
-        val lp = FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
-        root.addView(controls, lp)
+        root.addView(controls, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         setContentView(root)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else requestCamera.launch(Manifest.permission.CAMERA)
@@ -94,12 +100,18 @@ class MainActivity : AppCompatActivity() {
             analysis.setAnalyzer(executor) { proxy ->
                 val media = proxy.image
                 if (media == null) { proxy.close(); return@setAnalyzer }
-                val image = InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
+                val imageWidth = proxy.width
+                val imageHeight = proxy.height
+                val rotation = proxy.imageInfo.rotationDegrees
+                val image = InputImage.fromMediaImage(media, rotation)
                 detector.process(image)
                     .addOnSuccessListener { faces ->
                         val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
-                        overlay.faceRect = face?.boundingBox?.let { RectF(it) }
-                        overlay.invalidate()
+                        if (face != null) {
+                            val rotatedW = if (rotation == 90 || rotation == 270) imageHeight else imageWidth
+                            val rotatedH = if (rotation == 90 || rotation == 270) imageWidth else imageHeight
+                            overlay.updateFace(face, rotatedW, rotatedH)
+                        } else overlay.clearFace()
                     }
                     .addOnCompleteListener { proxy.close() }
             }
@@ -119,21 +131,67 @@ class MainActivity : AppCompatActivity() {
 
 private class FaceOverlay(context: android.content.Context) : View(context) {
     var faceBitmap: Bitmap? = null
-    var faceRect: RectF? = null
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var faceRect: RectF? = null
+    private var facePoints: List<PointF> = emptyList()
+    private var sourceWidth = 1
+    private var sourceHeight = 1
+    private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xFFFFFFFF.toInt()
+        maskFilter = BlurMaskFilter(18f, BlurMaskFilter.Blur.NORMAL)
+    }
+
+    fun updateFace(face: Face, frameWidth: Int, frameHeight: Int) {
+        sourceWidth = max(1, frameWidth)
+        sourceHeight = max(1, frameHeight)
+        faceRect = RectF(face.boundingBox)
+        facePoints = face.getContour(com.google.mlkit.vision.face.FaceContour.FACE)?.points
+            ?.map { PointF(it.x, it.y) } ?: emptyList()
+        postInvalidate()
+    }
+
+    fun clearFace() {
+        faceRect = null
+        facePoints = emptyList()
+        postInvalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val bitmap = faceBitmap ?: return
         val rect = faceRect ?: return
-        // Prototype alignment only: the photo is clipped to an oval over the tracked face box.
-        val mapped = RectF(rect)
-        val scaleX = width / 480f
-        val scaleY = height / 640f
-        mapped.left *= scaleX; mapped.right *= scaleX
-        mapped.top *= scaleY; mapped.bottom *= scaleY
-        val save = canvas.save()
-        canvas.clipOval(mapped)
-        canvas.drawBitmap(bitmap, null, mapped, paint)
-        canvas.restoreToCount(save)
+
+        // PreviewView uses FILL_CENTER: match the analysis frame's center-crop to the view.
+        val scale = max(width.toFloat() / sourceWidth, height.toFloat() / sourceHeight)
+        val offsetX = (width - sourceWidth * scale) / 2f
+        val offsetY = (height - sourceHeight * scale) / 2f
+        fun mapX(x: Float) = width - (x * scale + offsetX) // front-camera mirror
+        fun mapY(y: Float) = y * scale + offsetY
+
+        val target = RectF(mapX(rect.right), mapY(rect.top), mapX(rect.left), mapY(rect.bottom))
+        // Slight inset prevents the reference image from spilling over the hair/background.
+        target.inset(target.width() * 0.07f, target.height() * 0.04f)
+        val path = Path()
+        if (facePoints.size >= 12) {
+            facePoints.forEachIndexed { index, point ->
+                val x = mapX(point.x)
+                val y = mapY(point.y)
+                if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+        } else {
+            path.addOval(target, Path.Direction.CW)
+        }
+
+        val layer = canvas.saveLayer(target, null)
+        canvas.save()
+        canvas.clipPath(path)
+        canvas.drawBitmap(bitmap, null, target, imagePaint)
+        canvas.restore()
+        // Feather the mask edge so the cut line is less abrupt. This is edge blending,
+        // not a neural/3D identity-transfer engine.
+        canvas.drawPath(path, edgePaint)
+        canvas.restoreToCount(layer)
     }
 }
