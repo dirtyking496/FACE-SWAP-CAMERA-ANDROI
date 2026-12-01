@@ -2,17 +2,29 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
 android {
     namespace = "com.faceswap.camera"
     compileSdk = 35
+
     defaultConfig {
         applicationId = "com.faceswap.camera"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
     }
 }
+
 dependencies {
     val camerax = "1.4.1"
     implementation("androidx.core:core-ktx:1.15.0")
@@ -22,6 +34,6 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
+    implementation("androidx.camera:camera-video:$camerax")
     implementation("com.google.mlkit:face-detection:16.1.7")
-    // ML Kit contour and expression tracking are enabled in the face detector.
 }
