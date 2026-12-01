@@ -10,6 +10,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -136,10 +138,11 @@ private class FaceOverlay(context: android.content.Context) : View(context) {
     private var sourceWidth = 1
     private var sourceHeight = 1
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = 0xFFFFFFFF.toInt()
-        maskFilter = BlurMaskFilter(18f, BlurMaskFilter.Blur.NORMAL)
+        maskFilter = BlurMaskFilter(14f, BlurMaskFilter.Blur.NORMAL)
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
     }
 
     fun updateFace(face: Face, frameWidth: Int, frameHeight: Int) {
@@ -185,13 +188,11 @@ private class FaceOverlay(context: android.content.Context) : View(context) {
         }
 
         val layer = canvas.saveLayer(target, null)
-        canvas.save()
-        canvas.clipPath(path)
         canvas.drawBitmap(bitmap, null, target, imagePaint)
-        canvas.restore()
-        // Feather the mask edge so the cut line is less abrupt. This is edge blending,
-        // not a neural/3D identity-transfer engine.
-        canvas.drawPath(path, edgePaint)
+        // Apply a feathered alpha mask to soften the cut edge without drawing a white rim.
+        canvas.drawPath(path, maskPaint)
+        maskPaint.xfermode = null
         canvas.restoreToCount(layer)
+        maskPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
     }
 }
